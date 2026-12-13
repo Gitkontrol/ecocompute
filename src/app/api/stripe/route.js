@@ -6,6 +6,7 @@ import Stripe from 'stripe';
 import { createClient } from '@supabase/supabase-js';
 import { SERVICES, ACTIVE_SUBSCRIPTION_STATUSES } from '@/app/payment_success/Trials';
 import { PURCHASE_REASONS } from '@/components/auth/PurchaseReasons';
+import { STRIPE_PRICE_IDS } from '@/lib/stripePrices';
 
 
 
@@ -102,10 +103,27 @@ export async function POST(request) {
 
     console.log("Incoming body:", body);
 
-    const { priceId, userId, serviceKey } = body;
+    const { userId, serviceKey } = body;
+    
     const service = SERVICES[serviceKey]
       ? { ...SERVICES[serviceKey], key: serviceKey }
       : null;
+    
+    if(!service) {
+      return NextResponse.json (
+        {error: "Unknown service"},
+        {status: 400}
+      );
+    }
+    
+    const priceId = STRIPE_PRICE_IDS[serviceKey];
+
+    if(!priceId) {
+      return NextResponse.json (
+        {error: "Stripe Price ID is not configured for this service"},
+        {error: 400}
+      )
+    }
 
     console.log(process.env.NEXT_PUBLIC_SITE_URL);
     console.log("priceId:", priceId);
@@ -182,41 +200,75 @@ export async function POST(request) {
 }
 
 
-    // Create a checkout session
-    const origin = request.headers.get("origin") || process.env.NEXT_PUBLIC_SITE_URL;
+   
+// Create a checkout session
+const origin =
+  request.headers.get("origin") ||
+  process.env.NEXT_PUBLIC_SITE_URL;
 
-    const session = await stripe.checkout.sessions.create({
-    mode: "subscription",
-    customer: customerId, // 🔥 THIS IS THE FIX
-    line_items: [
-      {
-        price: priceId,
-        quantity: 1,
-      },
-    ],
-    subscription_data: {
-      trial_period_days: service.trialDays,
-      metadata: {
-        userId: user.id,
-        serviceKey,
-        planType: service.type,
-      },
+const session = await stripe.checkout.sessions.create({
+  mode: "subscription",
+
+  // Reuse the existing Stripe Customer
+  customer: customerId,
+
+  // Billing address collection
+  billing_address_collection: "required",
+
+  // Save the address collected during Checkout
+  // to the existing Stripe Customer
+  customer_update: {
+    address: "auto",
+  },
+
+  // Automatic tax calculation
+  automatic_tax: {
+    enabled: true,
+  },
+
+  // Explicitly collect payment methods, including during trials
+  payment_method_collection: "always",
+
+  // Require acceptance of Ecocompute's Terms of Service
+  consent_collection: {
+    terms_of_service: "required",
+  },
+
+  line_items: [
+    {
+      price: priceId,
+      quantity: 1,
     },
+  ],
 
-   success_url: `${origin}/payment_success?type=checkout&session_id={CHECKOUT_SESSION_ID}`,
-   cancel_url: `${origin}/cancel?type=checkout_cancelled`,
-
-    client_reference_id: user.id,
-
+  subscription_data: {
+    trial_period_days: service.trialDays,
     metadata: {
       userId: user.id,
-      priceId,
       serviceKey,
-      toolName: service.name || "",
       planType: service.type,
     },
-  });
-  console.log("Checkout URL:", session.url);
+  },
+
+  success_url:
+    `${origin}/payment_success?type=checkout&session_id={CHECKOUT_SESSION_ID}`,
+
+  cancel_url:
+    `${origin}/cancel?type=checkout_cancelled`,
+
+  client_reference_id: user.id,
+
+  metadata: {
+    userId: user.id,
+    priceId,
+    serviceKey,
+    toolName: service.name || "",
+    planType: service.type,
+  },
+});
+
+console.log("Checkout URL:", session.url);
+
 
 
     return NextResponse.json({ url: session.url });

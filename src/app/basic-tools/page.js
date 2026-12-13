@@ -55,7 +55,7 @@ useEffect(() =>{
 }, [])
 
 
-const startCheckout = async ( priceId, serviceKey, userId ) => {
+const startCheckout = async ( serviceKey, userId ) => {
   if (isLoading) return;
 
   setIsLoading(true);
@@ -64,7 +64,7 @@ const startCheckout = async ( priceId, serviceKey, userId ) => {
     const res = await fetch('/api/stripe', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ priceId, serviceKey, userId }),
+      body: JSON.stringify({ serviceKey, userId }),
     });
 
     const data = await res.json();
@@ -116,9 +116,8 @@ const startCheckout = async ( priceId, serviceKey, userId ) => {
       title: "Email Hosting",
       serviceKey: "email_hosting",
       animationData: emailAnimation,
-      monthlyPrice: "$100",
-      description: "Professional email hosting with custom domains and advanced security.",
-      priceId: "price_1U0Wf8RXPyJVoOx7Qh6TNGRc",
+      weeklyPrice: "$100",
+      description: "Professional email hosting with custom domains and advanced security.",      
       productId: "prod_V0XkwtXteCucsJ",
       features: [
         "Custom domain email addresses",
@@ -132,9 +131,8 @@ const startCheckout = async ( priceId, serviceKey, userId ) => {
       title: "Project Tracker",
       serviceKey: "project_tracker",
       animationData: dashBoardAnimation,
-      monthlyPrice: "$115",
-      description: "Comprehensive project management with real-time tracking and collaboration.",
-      priceId: "price_1TzT2kRXPyJVoOx7jaC96D3O",
+      weeklyPrice: "$115",
+      description: "Comprehensive project management with real-time tracking and collaboration.",      
       productId: "prod_UzRwdC3iP2Ruwg",
       features: [
         "Kanban boards and Gantt charts",
@@ -148,9 +146,8 @@ const startCheckout = async ( priceId, serviceKey, userId ) => {
       title: "CRM Access",
       serviceKey: "crm",
       animationData: crmAnimation,
-      monthlyPrice: "$105",
-      description: "Customer relationship management to track interactions and automate sales.",
-      priceId: "price_1U0WKwRXPyJVoOx7HfH7s5fx",
+      weeklyPrice: "$105",
+      description: "Customer relationship management to track interactions and automate sales.",      
       productId: "prod_V0XPD7OkkUoU3C",
       features: [
         "Contact and lead management",
@@ -167,9 +164,8 @@ const startCheckout = async ( priceId, serviceKey, userId ) => {
   const bundle = {
     title: "Basic Package",
     description: "Email Hosting + CRM + Project Management",
-    monthlyPrice: "$280",
-    productId: "prod_V0ZXNvdgHYyObs",
-    priceId: "price_1U0YOMRXPyJVoOx7ZXOEcnFn",
+    weeklyPrice: "$280",
+    productId: "prod_V0ZXNvdgHYyObs",    
     serviceKey: "basic_bundle",
 
     };
@@ -226,7 +222,7 @@ useEffect(() => {
                 </div>
                 <div className="flex items-center space-x-4">
                   <span className="text-2xl font-bold text-green-600 dark:text-green-400">
-                    {tool.monthlyPrice}/Wk
+                    {tool.weeklyPrice}/Wk
                   </span>
                   <div className={`transform transition-transform ${expandedSection === index ? 'rotate-180' : ''}`}>
                     ▼
@@ -274,7 +270,7 @@ useEffect(() => {
                             requireAuth(async () => {
                               console.log("AUTH PASSED");
 
-                              await startCheckout(tool.priceId, tool.serviceKey, user.id);
+                              await startCheckout(tool.serviceKey, user.id);
                             }, { requireVerified: true });
                           }}
                           disabled={isLoading}

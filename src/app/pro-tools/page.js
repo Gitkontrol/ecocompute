@@ -50,7 +50,7 @@ useEffect(() =>{
   return () => subscription.unsubscribe();
 }, [])
 
-const startCheckout = async ( priceId, serviceKey, userId ) => {
+const startCheckout = async ( serviceKey, userId ) => {
   if (isLoading) return;
 
   setIsLoading(true);
@@ -59,7 +59,7 @@ const startCheckout = async ( priceId, serviceKey, userId ) => {
     const res = await fetch('/api/stripe', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ priceId, serviceKey, userId }),
+      body: JSON.stringify({ serviceKey, userId }),
     });
 
     const data = await res.json();
@@ -106,8 +106,7 @@ const startCheckout = async ( priceId, serviceKey, userId ) => {
       serviceKey: "cloud",
       animationData: cloudStorageAnimation,
       monthlyPrice: "$120",
-      description: "Secure and scalable cloud storage with advanced file management.",
-      priceId: "price_1U0WTGRXPyJVoOx7Ch1A3x7e",
+      description: "Secure and scalable cloud storage with advanced file management.",      
       productId: "prod_V0XYtrwrWv8CZt",
       features: [
         "1TB secure cloud storage",
@@ -122,8 +121,7 @@ const startCheckout = async ( priceId, serviceKey, userId ) => {
       serviceKey: "data",
       animationData: dataAnalyticsAnimation,
       monthlyPrice: "$125",
-      description: "Advanced data analytics and business intelligence dashboards.",
-      priceId: "price_1U0WV3RXPyJVoOx7maZs5F3d",
+      description: "Advanced data analytics and business intelligence dashboards.",      
       productId: "prod_V0XaER5OCJ3IbA",
       features: [
         "Customizable dashbonards",
@@ -139,7 +137,6 @@ const startCheckout = async ( priceId, serviceKey, userId ) => {
       animationData: securityAnimation,
       monthlyPrice: "$150",
       description: "Enterprise-grade security features to protect your business data.",
-      priceId: "price_1U0WXURXPyJVoOx7Kbysyrlq",
       productId: "prod_V0Xc5DVpHZjgLP",
       features: [
         "Advanced threat detection",
@@ -156,8 +153,7 @@ const startCheckout = async ( priceId, serviceKey, userId ) => {
     title: "Pro Package",
     description: "Email Hosting + CRM + Project Management",
     monthlyPrice: "$330",
-    productId: "prod_V0ZZHks0Vkkfgs",
-    priceId: "price_1U0YQYRXPyJVoOx7GTdcdOox",
+    productId: "prod_V0ZZHks0Vkkfgs",    
     serviceKey: "pro_bundle",
 
     };
@@ -245,7 +241,7 @@ const startCheckout = async ( priceId, serviceKey, userId ) => {
                       <div className="flex space-x-4">
                         <button
                           // onClick={paymentsEnabled ? handleCheckout:null}
-                          onClick={() => requireAuth(() => startCheckout(tool.priceId, tool.serviceKey, user.id), {requireVerified: true} )}
+                          onClick={() => requireAuth(() => startCheckout(tool.serviceKey, user.id), {requireVerified: true} )}
                           disabled={!paymentsEnabled || isLoading}
                           className="min-w-[8.5rem] bg-blue-600 hover:bg-blue-500 disabled:bg-blue-400 text-white px-6 py-2 rounded-lg font-semibold transition-colors">
                           <SubscribeButtonLabel isLoading={isLoading} />

@@ -1,18 +1,22 @@
+
 import { NextResponse } from "next/server";
 import Stripe from "stripe";
 import { Resend } from "resend";
 import { Welcome } from "@/emails/WelcomeEmail";
 import { Failed } from "@/emails/FailedEmail";
+import { PaymentActionRequiredEmail } from "@/emails/PaymentActionRequiredEmail";
 import { Canceled } from "@/emails/CanceledEmail";
 import { SERVICES } from "@/app/payment_success/Trials";
 import { createClient } from "@supabase/supabase-js";
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 const resend = new Resend(process.env.RESEND_API_KEY);
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://ecocompute.tech";
-const emailFrom = process.env.RESEND_FROM_EMAIL || "noreply@ecocompute.tech";
 
+const siteUrl =
+  process.env.NEXT_PUBLIC_SITE_URL || "https://ecocompute.tech";
 
+const emailFrom =
+  process.env.RESEND_FROM_EMAIL || "noreply@ecocompute.tech";
 
 const db = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -28,16 +32,15 @@ function getPeriodDate(value) {
 }
 
 async function getUserByStripeCustomerId(customerId) {
+  if (!customerId) return null;
+
   const { data, error } = await db
     .from("users")
     .select("*")
     .eq("stripe_customer_id", customerId)
     .maybeSingle();
 
-  if (error) {
-    console.error("User lookup failed:", error);
-    return null;
-  }
+  if (error) throw error;
 
   return data;
 }
@@ -50,12 +53,8 @@ async function upsertSubscription(subscriptionData) {
     })
     .select();
 
-  if (error) {
-    console.error("UPSERT ERROR:", error);
-    throw error;
-  }
+  if (error) throw error;
 
-  console.log("UPSERT RESULT:", data);
   return data?.[0] || null;
 }
 
@@ -63,11 +62,17 @@ async function subscriptionToRow(subscription) {
   const item = subscription.items.data?.[0];
 
   if (!item?.price) {
-    throw new Error(`Subscription ${subscription.id} has no price item`);
+    throw new Error(
+      `Subscription ${subscription.id} has no price item`
+    );
   }
 
   const productId = getStripeId(item.price.product);
-  const product = productId ? await stripe.products.retrieve(productId) : null;
+
+  const product = productId
+    ? await stripe.products.retrieve(productId)
+    : null;
+
   const serviceKey = subscription.metadata?.serviceKey || null;
 
   return {
@@ -75,7 +80,8 @@ async function subscriptionToRow(subscription) {
     stripe_subscription_id: subscription.id,
     status: subscription.status,
     stripe_product_id: product?.id || productId,
-    product_name: product?.name || SERVICES[serviceKey]?.name || null,
+    product_name:
+      product?.name || SERVICES[serviceKey]?.name || null,
     price_id: item.price.id || null,
     current_period_start: getPeriodDate(
       item.current_period_start || subscription.current_period_start
@@ -84,12 +90,16 @@ async function subscriptionToRow(subscription) {
       item.current_period_end || subscription.current_period_end
     ),
     service_key: serviceKey,
-    plan_type: subscription.metadata?.planType || SERVICES[serviceKey]?.type || null,
+    plan_type:
+      subscription.metadata?.planType ||
+      SERVICES[serviceKey]?.type ||
+      null,
   };
 }
 
 async function syncStripeSubscription(subscriptionOrId) {
   const stripeSubscriptionId = getStripeId(subscriptionOrId);
+
   if (!stripeSubscriptionId) return null;
 
   const subscription =
@@ -98,6 +108,7 @@ async function syncStripeSubscription(subscriptionOrId) {
       : subscriptionOrId;
 
   const customerId = getStripeId(subscription.customer);
+
   const user = await getUserByStripeCustomerId(customerId);
 
   if (!user) {
@@ -106,6 +117,7 @@ async function syncStripeSubscription(subscriptionOrId) {
   }
 
   const row = await subscriptionToRow(subscription);
+
   await upsertSubscription({
     ...row,
     user_id: user.id,
@@ -114,7 +126,214 @@ async function syncStripeSubscription(subscriptionOrId) {
   return { user, subscription, row };
 }
 
+/**
+ * Claim a Stripe event before processing it.
+ * Prevents duplicate processing of already completed events.
+ */
+async function claimWebhookEvent(event) {
+  const { data: inserted, error: insertError } = await db
+    .from("stripe_webhook_events")
+    .insert({
+      event_id: event.id,
+      event_type: event.type,
+      status: "processing",
+      error_message: null,
+      processed_at: new Date().toISOString(),
+    })
+    .select("event_id")
+    .maybeSingle();
+
+  if (!insertError && inserted) {
+    return { claimed: true };
+  }
+
+  if (insertError?.code !== "23505") {
+    throw insertError || new Error(
+      "Could not claim Stripe webhook event"
+    );
+  }
+
+  const { data: existing, error: readError } = await db
+    .from("stripe_webhook_events")
+    .select("status, processed_at")
+    .eq("event_id", event.id)
+    .maybeSingle();
+
+  if (readError) throw readError;
+
+  if (!existing) {
+    throw new Error(`Could not read Stripe event ${event.id}`);
+  }
+
+  if (existing.status === "processed") {
+    return { claimed: false };
+  }
+
+  const staleProcessing =
+    existing.status === "processing" &&
+    new Date(existing.processed_at).getTime() <
+      Date.now() - 10 * 60 * 1000;
+
+  if (
+    existing.status === "processing" &&
+    !staleProcessing
+  ) {
+    return { claimed: false };
+  }
+
+  let reclaimQuery = db
+    .from("stripe_webhook_events")
+    .update({
+      status: "processing",
+      error_message: null,
+      processed_at: new Date().toISOString(),
+    })
+    .eq("event_id", event.id);
+
+  if (existing.status === "failed") {
+    reclaimQuery = reclaimQuery.eq("status", "failed");
+  } else {
+    reclaimQuery = reclaimQuery
+      .eq("status", "processing")
+      .lt(
+        "processed_at",
+        new Date(Date.now() - 10 * 60 * 1000).toISOString()
+      );
+  }
+
+  const { data: reclaimed, error: reclaimError } =
+    await reclaimQuery.select("event_id").maybeSingle();
+
+  if (reclaimError) throw reclaimError;
+
+  return { claimed: Boolean(reclaimed) };
+}
+
+async function markWebhookEvent(
+  eventId,
+  status,
+  errorMessage = null
+) {
+  const { error } = await db
+    .from("stripe_webhook_events")
+    .update({
+      status,
+      error_message: errorMessage,
+      processed_at: new Date().toISOString(),
+    })
+    .eq("event_id", eventId);
+
+  if (error) throw error;
+}
+
+/**
+ * Sends the appropriate payment recovery email.
+ *
+ * invoice.payment_failed:
+ *   Creates a Stripe Billing Portal session.
+ *
+ * invoice.payment_action_required:
+ *   Uses the Stripe hosted invoice URL.
+ */
+async function sendFailedPaymentEmail({
+  user,
+  invoice,
+  paymentActionRequired,
+}) {
+  if (!user?.email) {
+    console.log(
+      "No customer email found for invoice:",
+      invoice.id
+    );
+    return;
+  }
+
+  let recoveryUrl = null;
+
+  if (paymentActionRequired) {
+    recoveryUrl = invoice.hosted_invoice_url || null;
+  } else {
+    const customerId = getStripeId(invoice.customer);
+
+    if (customerId) {
+      const portalSession =
+        await stripe.billingPortal.sessions.create({
+          customer: customerId,
+          return_url: `${siteUrl}/`,
+        });
+
+      recoveryUrl = portalSession.url;
+    }
+  }
+
+  if (!recoveryUrl) {
+    throw new Error(
+      `No payment recovery URL available for invoice ${invoice.id}`
+    );
+  }
+
+  const subscriptionId = getStripeId(invoice.subscription);
+
+  let planName = "Subscription";
+
+  if (subscriptionId) {
+    const subscription =
+      await stripe.subscriptions.retrieve(subscriptionId);
+
+    const serviceKey = subscription.metadata?.serviceKey;
+
+    planName =
+      SERVICES[serviceKey]?.name ||
+      subscription.items.data?.[0]?.price?.nickname ||
+      "Subscription";
+  }
+
+  const emailComponent = paymentActionRequired ? (
+    <PaymentActionRequiredEmail
+      userName={user.full_name}
+      planName={planName}
+      recoveryUrl={recoveryUrl}
+      siteUrl={siteUrl}
+    />
+  ) : (
+    <Failed
+      userName={user.full_name}
+      planName={planName}
+      recoveryUrl={recoveryUrl}
+      siteUrl={siteUrl}
+    />
+  );
+
+  const { data, error } = await resend.emails.send({
+    from: emailFrom,
+    to: user.email,
+    subject: paymentActionRequired
+      ? "Action required to complete your Ecocompute payment"
+      : "Payment failed",
+    react: emailComponent,
+  });
+
+  if (error) {
+    console.error(
+      "PAYMENT EMAIL ERROR:",
+      JSON.stringify(error)
+    );
+
+    throw new Error(
+      "Failed to send payment recovery email"
+    );
+  }
+
+  console.log(
+    paymentActionRequired
+      ? "PAYMENT ACTION REQUIRED EMAIL SENT:"
+      : "FAILED PAYMENT EMAIL SENT:",
+    data?.id
+  );
+}
+
 export async function POST(req) {
+  console.log("WEBHOOK: POST request received");
   const sig = req.headers.get("stripe-signature");
   const body = await req.text();
 
@@ -126,21 +345,52 @@ export async function POST(req) {
       sig,
       process.env.STRIPE_WEBHOOK_SECRET
     );
+
+    console.log("WEBHOOK: Signature verified", {
+    eventId: event.id,
+    eventType: event.type,
+  });
+
+
   } catch (err) {
-    return new NextResponse(`Webhook Error: ${err.message}`, {
-      status: 400,
-    });
+    return new NextResponse(
+      `Webhook Error: ${err.message}`,
+      { status: 400 }
+    );
   }
 
+  let claimed = false;
+
   try {
+    
+    console.log("WEBHOOK: Claiming event", event.id);
+    const claim = await claimWebhookEvent(event);    
+
+    claimed = claim.claimed;
+
+    console.log("WEBHOOK: Event claim result", claim);
+    
+    if (!claimed) {
+      return NextResponse.json({
+        received: true,
+        duplicate: true,
+      });
+    }
+
     switch (event.type) {
       case "checkout.session.completed": {
         const session = event.data.object;
-        const result = await syncStripeSubscription(session.subscription);
+
+        const result = await syncStripeSubscription(
+          session.subscription
+        );
 
         if (result?.user?.email) {
           const serviceName =
-            SERVICES[result.row.service_key]?.name || result.row.product_name || "Subscription";
+            SERVICES[result.row.service_key]?.name ||
+            result.row.product_name ||
+            "Subscription";
+
           const { data, error } = await resend.emails.send({
             from: emailFrom,
             to: result.user.email,
@@ -155,11 +405,15 @@ export async function POST(req) {
           });
 
           if (error) {
-            console.error("RESEND FAILED:", JSON.stringify(error));
-            // optionally: don't throw, so Stripe doesn't retry the whole webhook
-          } else {
-            console.log("RESEND SENT:", data?.id);
+            console.error(
+              "RESEND FAILED:",
+              JSON.stringify(error)
+            );
+
+            throw new Error("Welcome email failed to send");
           }
+
+          console.log("RESEND SENT:", data?.id);
         }
 
         break;
@@ -173,15 +427,26 @@ export async function POST(req) {
 
       case "customer.subscription.deleted": {
         const sub = event.data.object;
+
         const result = await syncStripeSubscription(sub);
 
         if (result?.user?.email) {
-          await resend.emails.send({
+          const { error } = await resend.emails.send({
             from: emailFrom,
             to: result.user.email,
             subject: "Your subscription has been canceled",
-            react: <Canceled userName={result.user.full_name} />,
+            react: (
+              <Canceled
+                userName={result.user.full_name}
+              />
+            ),
           });
+
+          if (error) {
+            throw new Error(
+              "Cancellation email failed to send"
+            );
+          }
         }
 
         break;
@@ -189,37 +454,47 @@ export async function POST(req) {
 
       case "invoice.paid":
       case "invoice.payment_succeeded": {
-        await syncStripeSubscription(event.data.object.subscription);
+        await syncStripeSubscription(
+          event.data.object.subscription
+        );
+
         break;
       }
 
       case "invoice_payment.paid": {
-        const invoiceId = getStripeId(event.data.object.invoice);
+        const invoiceId = getStripeId(
+          event.data.object.invoice
+        );
 
         if (invoiceId) {
-          const invoice = await stripe.invoices.retrieve(invoiceId);
+          const invoice =
+            await stripe.invoices.retrieve(invoiceId);
+
           await syncStripeSubscription(invoice.subscription);
         }
 
         break;
       }
 
-      case "invoice.payment_failed": {
-        const failedInvoice = event.data.object;
-        const failedUser = await getUserByStripeCustomerId(
-          getStripeId(failedInvoice.customer)
+      // Ordinary payment failure OR authentication required.
+      case "invoice.payment_failed":
+      case "invoice.payment_action_required": {
+        const invoice = event.data.object;
+
+        const customerId = getStripeId(invoice.customer);
+
+        const user = await getUserByStripeCustomerId(
+          customerId
         );
 
-        await syncStripeSubscription(failedInvoice.subscription);
+        await syncStripeSubscription(invoice.subscription);
 
-        if (failedUser?.email) {
-          await resend.emails.send({
-            from: emailFrom,
-            to: failedUser.email,
-            subject: "Payment failed",
-            react: <Failed userName={failedUser.full_name} />,
-          });
-        }
+        await sendFailedPaymentEmail({
+          user,
+          invoice,
+          paymentActionRequired:
+            event.type === "invoice.payment_action_required",
+        });
 
         break;
       }
@@ -232,9 +507,32 @@ export async function POST(req) {
         console.log("Unhandled event:", event.type);
     }
 
+    await markWebhookEvent(event.id, "processed");
+
     return NextResponse.json({ received: true });
   } catch (error) {
-    console.error(error);
-    return new NextResponse("Webhook error", { status: 500 });
+    console.error(
+      "Stripe webhook processing error:",
+      error
+    );
+
+    if (claimed && event?.id) {
+      try {
+        await markWebhookEvent(
+          event.id,
+          "failed",
+          String(error?.message || error).slice(0, 2000)
+        );
+      } catch (markError) {
+        console.error(
+          "Could not mark Stripe event failed:",
+          markError
+        );
+      }
+    }
+
+    return new NextResponse("Webhook error", {
+      status: 500,
+    });
   }
 }
