@@ -242,7 +242,9 @@ const session = await stripe.checkout.sessions.create({
   ],
 
   subscription_data: {
-    trial_period_days: service.trialDays,
+  ...(service.trialDays > 0
+    ? { trial_period_days: service.trialDays }
+    : {}),
     metadata: {
       userId: user.id,
       serviceKey,

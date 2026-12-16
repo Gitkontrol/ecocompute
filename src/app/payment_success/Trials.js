@@ -21,7 +21,7 @@ export const SERVICES = {
     name: "Basic Package",
     type: "bundle",
     group: "basic",
-    trialDays: 3,
+    
   },
   cloud: {
     name: "Cloud Storage",
@@ -45,7 +45,7 @@ export const SERVICES = {
     name: "Pro Package",
     type: "bundle",
     group: "pro",
-    trialDays: 3,
+    
   },
 
 };
