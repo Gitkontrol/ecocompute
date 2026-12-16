@@ -121,7 +121,7 @@ export async function POST(request) {
     if(!priceId) {
       return NextResponse.json (
         {error: "Stripe Price ID is not configured for this service"},
-        {error: 400}
+        {status: 400}
       )
     }
 

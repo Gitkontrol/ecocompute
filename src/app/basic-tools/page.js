@@ -33,7 +33,7 @@ function SubscribeButtonLabel({ isLoading }) {
 
 export default function BasicTools() {
 const [user, setUser] = useState(null);
-const [isLoading, setIsLoading] = useState(false);
+const [loadingServiceKey, setLoadingServiceKey] = useState(false);
 const [purchaseReason, setPurchaseReason] = useState(null);
 
 console.log("purchaseReason state: ", purchaseReason)
@@ -55,12 +55,12 @@ useEffect(() =>{
 }, [])
 
 
-const startCheckout = async ( serviceKey, userId ) => {
-  if (isLoading) return;
+const startCheckout = async (serviceKey, userId) => {
+  if (loadingServiceKey !== null) return;
 
-  setIsLoading(true);
+  setLoadingServiceKey(serviceKey);
 
-   try {
+  try {
     const res = await fetch('/api/stripe', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -68,41 +68,35 @@ const startCheckout = async ( serviceKey, userId ) => {
     });
 
     const data = await res.json();
+
     console.log("CHECKOUT RESPONSE:", {
-    status: res.status,
-    data,
-  });
+      status: res.status,
+      data,
+    });
 
-    //subscription rule rejection
-    if (res.status === 409) {      
-    console.log("409 REASON:", data.reason);
-    console.log("409 ERROR:", data.error);
-
+    if (res.status === 409) {
       setPurchaseReason(data.reason);
       return;
-    };
+    }
 
-    console.log("Stripe response:", data);
-    console.log("Status:", res.status);
-
-    //Actual server error
-    if(!res.ok){
+    if (!res.ok) {
       throw new Error(data.error || "Failed to start checkout");
     }
 
-    //Successful stripe checkout creation
     if (!data.url) {
-      throw new Error("No checkout URL returned")
+      throw new Error("No checkout URL returned");
     }
 
-    window.location.href = data.url; // Redirect to Stripe Checkout
+    window.location.href = data.url;
 
   } catch (error) {
-    console.error('Subscription error:', error);    
+    console.error('Subscription error:', error);
+    alert(error.message || "Unable to start checkout.");
+
   } finally {
-    setIsLoading(false);
-  }  
- };
+    setLoadingServiceKey(null);
+  }
+};
 
 
   const [expandedSection, setExpandedSection] = useState(null);
@@ -273,9 +267,9 @@ useEffect(() => {
                               await startCheckout(tool.serviceKey, user.id);
                             }, { requireVerified: true });
                           }}
-                          disabled={isLoading}
+                          disabled={loadingServiceKey !== null}
                           className="min-w-[8.5rem] bg-blue-600 hover:bg-blue-500 disabled:bg-blue-400 text-white px-6 py-2 rounded-lg font-semibold transition-colors">
-                          <SubscribeButtonLabel isLoading={isLoading} />
+                          <SubscribeButtonLabel isLoading={loadingServiceKey === tool.service} />
                         </button>
 
 
@@ -317,13 +311,13 @@ useEffect(() => {
                 return;
               }
 
-              await startCheckout(bundle.priceId, bundle.serviceKey, user.id);
+              await startCheckout(bundle.serviceKey, data.user.id);
               }, {requireVerified: true });
           }}
-          disabled={isLoading}
+          disabled={loadingServiceKey !==null}
           className="min-w-[10rem] bg-white text-blue-600 hover:bg-blue-50 disabled:bg-blue-100 disabled:text-blue-400 px-8 py-4 rounded-xl font-bold text-lg transition-colors shadow-lg">
             {/* Subscribe to Basic Package - $19/month */}
-            <SubscribeButtonLabel isLoading={isLoading} />
+            <SubscribeButtonLabel isLoading={loadingServiceKey === bundle.serviceKey} />
           </button>
         </div>
       </div>

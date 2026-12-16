@@ -32,7 +32,7 @@ function SubscribeButtonLabel({ isLoading }) {
 
 export default function ProTools() {
 const [user, setUser] = useState(null);
-const [isLoading, setIsLoading] = useState(false);
+const [loadingServiceKey, setLoadingServiceKey] = useState(false);
 const [purchaseReason, setPurchaseReason] = useState(null)
 
 useEffect(() =>{
@@ -105,7 +105,7 @@ const startCheckout = async ( serviceKey, userId ) => {
       title: "Cloud Storage",
       serviceKey: "cloud",
       animationData: cloudStorageAnimation,
-      monthlyPrice: "$120",
+      weeklyPrice: "$120",
       description: "Secure and scalable cloud storage with advanced file management.",      
       productId: "prod_V0XYtrwrWv8CZt",
       features: [
@@ -120,7 +120,7 @@ const startCheckout = async ( serviceKey, userId ) => {
       title: "Data Analytics",
       serviceKey: "data",
       animationData: dataAnalyticsAnimation,
-      monthlyPrice: "$125",
+      weeklyPrice: "$125",
       description: "Advanced data analytics and business intelligence dashboards.",      
       productId: "prod_V0XaER5OCJ3IbA",
       features: [
@@ -135,7 +135,7 @@ const startCheckout = async ( serviceKey, userId ) => {
       title: "Enhanced Security",
       serviceKey: "security",
       animationData: securityAnimation,
-      monthlyPrice: "$150",
+      weeklyPrice: "$150",
       description: "Enterprise-grade security features to protect your business data.",
       productId: "prod_V0Xc5DVpHZjgLP",
       features: [
@@ -152,7 +152,7 @@ const startCheckout = async ( serviceKey, userId ) => {
   const bundle = {
     title: "Pro Package",
     description: "Email Hosting + CRM + Project Management",
-    monthlyPrice: "$330",
+    weeklyPrice: "$330",
     productId: "prod_V0ZZHks0Vkkfgs",    
     serviceKey: "pro_bundle",
 
@@ -201,7 +201,7 @@ const startCheckout = async ( serviceKey, userId ) => {
                 </div>
                 <div className="flex items-center space-x-4">
                   <span className="text-2xl font-bold text-green-600 dark:text-green-400">
-                    {tool.monthlyPrice}/Wk
+                    {tool.weeklyPrice}/Wk
                   </span>
                   <div className={`transform transition-transform ${expandedSection   === index ? 'rotate-180' : ''}`}>
                     ▼
@@ -242,9 +242,9 @@ const startCheckout = async ( serviceKey, userId ) => {
                         <button
                           // onClick={paymentsEnabled ? handleCheckout:null}
                           onClick={() => requireAuth(() => startCheckout(tool.serviceKey, user.id), {requireVerified: true} )}
-                          disabled={!paymentsEnabled || isLoading}
+                          disabled={!paymentsEnabled || loadingServiceKey !==null}
                           className="min-w-[8.5rem] bg-blue-600 hover:bg-blue-500 disabled:bg-blue-400 text-white px-6 py-2 rounded-lg font-semibold transition-colors">
-                          <SubscribeButtonLabel isLoading={isLoading} />
+                          <SubscribeButtonLabel isLoading={loadingServiceKey === tool.serviceKey} />
                           {/* {paymentsEnabled ? 'Subscribe':'Coming soon'}  */}
                         </button>
 
@@ -284,13 +284,13 @@ const startCheckout = async ( serviceKey, userId ) => {
             if(!data.user) {
                 return;
               }
-            await startCheckout(bundle.priceId, bundle.serviceKey, user.id)
+            await startCheckout(bundle.serviceKey, data.user.id)
             }, {requireVerified: true});
           }}
-          disabled={isLoading}
+          disabled={loadingServiceKey !== null}
           className="min-w-[10rem] bg-white text-green-600 hover:bg-green-50 disabled:bg-green-100 disabled:text-green-400 px-8 py-4 rounded-xl font-bold text-lg transition-colors shadow-lg">
             {/* Subscribe to Pro Package - $49/month */}
-            <SubscribeButtonLabel isLoading={isLoading} />
+            <SubscribeButtonLabel isLoading={loadingServiceKey === bundle.serviceKey} />
           </button>
         </div>
       </div>
