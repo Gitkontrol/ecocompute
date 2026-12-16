@@ -33,7 +33,7 @@ function SubscribeButtonLabel({ isLoading }) {
 
 export default function BasicTools() {
 const [user, setUser] = useState(null);
-const [loadingServiceKey, setLoadingServiceKey] = useState(false);
+const [loadingServiceKey, setLoadingServiceKey] = useState(null);
 const [purchaseReason, setPurchaseReason] = useState(null);
 
 console.log("purchaseReason state: ", purchaseReason)

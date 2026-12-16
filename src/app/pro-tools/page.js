@@ -32,7 +32,7 @@ function SubscribeButtonLabel({ isLoading }) {
 
 export default function ProTools() {
 const [user, setUser] = useState(null);
-const [loadingServiceKey, setLoadingServiceKey] = useState(false);
+const [loadingServiceKey, setLoadingServiceKey] = useState(null);
 const [purchaseReason, setPurchaseReason] = useState(null)
 
 useEffect(() =>{
@@ -89,7 +89,7 @@ const startCheckout = async ( serviceKey, userId ) => {
     } catch (error) {
       console.error('Subscription error:', error);    
     } finally {
-      setIsLoading(false);
+      setLoadingServiceKey(null);
     }  
  };
 
