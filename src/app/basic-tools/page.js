@@ -269,7 +269,7 @@ useEffect(() => {
                           }}
                           disabled={loadingServiceKey !== null}
                           className="min-w-[8.5rem] bg-blue-600 hover:bg-blue-500 disabled:bg-blue-400 text-white px-6 py-2 rounded-lg font-semibold transition-colors">
-                          <SubscribeButtonLabel isLoading={loadingServiceKey === tool.service} />
+                          <SubscribeButtonLabel isLoading={loadingServiceKey === tool.serviceKey} />
                         </button>
 
 
