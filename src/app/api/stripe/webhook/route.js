@@ -4,10 +4,12 @@ import Stripe from "stripe";
 import { Resend } from "resend";
 import { Welcome } from "@/emails/WelcomeEmail";
 import { Failed } from "@/emails/FailedEmail";
+import SetupConfirmation from "@/emails/SetupPaymentConfirmationEmail";
 import { PaymentActionRequiredEmail } from "@/emails/PaymentActionRequiredEmail";
 import { Canceled } from "@/emails/CanceledEmail";
 import { SERVICES } from "@/app/payment_success/Trials";
 import { createClient } from "@supabase/supabase-js";
+
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 const resend = new Resend(process.env.RESEND_API_KEY);
@@ -226,6 +228,140 @@ async function markWebhookEvent(
   if (error) throw error;
 }
 
+async function processSetupPayment(session) {
+  if (
+    session.mode !== "payment" ||
+    session.metadata?.paymentPurpose !== "setup_installation_test"
+  ) {
+    return;
+  }
+
+  const userId =
+    session.metadata.userId || session.client_reference_id;
+
+  if (!userId) {
+    throw new Error("Setup payment is missing its user ID");
+  }
+
+  const { data: user, error: userError } = await db
+    .from("users")
+    .select("id, email, full_name")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (userError) throw userError;
+
+  if (!user) {
+    throw new Error(`No Ecocompute user found: ${userId}`);
+  }
+
+  if (session.amount_total == null || !session.currency) {
+    throw new Error("Setup payment is missing its amount or currency");
+  }
+
+  const { data: existingPayment, error: existingError } = await db
+    .from("payments")
+    .select("status")
+    .eq("stripe_checkout_session_id", session.id)
+    .maybeSingle();
+
+  if (existingError) throw existingError;
+
+  const paymentStatus =
+    session.payment_status === "paid"
+      ? "paid"
+      : existingPayment?.status === "paid"
+        ? "paid"
+        : "pending";
+
+  const { error: paymentError } = await db
+    .from("payments")
+    .upsert(
+      {
+        user_id: user.id,
+        stripe_customer_id: getStripeId(session.customer),
+        stripe_checkout_session_id: session.id,
+        stripe_payment_intent_id: getStripeId(session.payment_intent),
+        amount: session.amount_total,
+        currency: session.currency,
+        status: paymentStatus,
+        payment_purpose: "setup_installation_test",
+      },
+      { onConflict: "stripe_checkout_session_id" }
+    );
+
+  if (paymentError) throw paymentError;
+
+  if (paymentStatus !== "paid") {
+    console.log("SETUP PAYMENT PENDING:", session.id);
+    return;
+  }
+
+  // Atomically claim the confirmation email.
+  const { data: emailClaim, error: claimError } = await db
+    .from("payments")
+    .update({ confirmation_email_status: "sending" })
+    .eq("stripe_checkout_session_id", session.id)
+    .eq("confirmation_email_status", "pending")
+    .select("id")
+    .maybeSingle();
+
+  if (claimError) throw claimError;
+
+  if (!emailClaim) {
+    console.log(
+      "SETUP CONFIRMATION EMAIL ALREADY CLAIMED OR SENT:",
+      session.id
+    );
+    return;
+  }
+
+  try {
+    if (!user.email) {
+      throw new Error("User has no email address");
+    }
+
+    const formattedAmount = new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: session.currency.toUpperCase(),
+    }).format(session.amount_total / 100);
+
+    const { data, error } = await resend.emails.send({
+      from: emailFrom,
+      to: user.email,
+      subject: "Your Ecocompute setup payment is confirmed",
+      react: (
+        <SetupConfirmation
+          userName={user.full_name}
+          amountPaid={formattedAmount}
+          siteUrl={siteUrl}
+        />
+      ),
+    });
+
+    if (error) {
+      throw new Error(JSON.stringify(error));
+    }
+
+    const { error: updateError } = await db
+      .from("payments")
+      .update({ confirmation_email_status: "sent" })
+      .eq("stripe_checkout_session_id", session.id);
+
+    if (updateError) throw updateError;
+
+    console.log("SETUP PAYMENT CONFIRMATION EMAIL SENT:", data?.id);
+  } catch (error) {
+    await db
+      .from("payments")
+      .update({ confirmation_email_status: "pending" })
+      .eq("stripe_checkout_session_id", session.id)
+      .eq("confirmation_email_status", "sending");
+
+    throw error;
+  }
+}
+
 /**
  * Sends the appropriate payment recovery email.
  *
@@ -378,46 +514,92 @@ export async function POST(req) {
     }
 
     switch (event.type) {
+      
       case "checkout.session.completed": {
-        const session = event.data.object;
-
-        const result = await syncStripeSubscription(
-          session.subscription
-        );
-
-        if (result?.user?.email) {
-          const serviceName =
-            SERVICES[result.row.service_key]?.name ||
-            result.row.product_name ||
-            "Subscription";
-
-          const { data, error } = await resend.emails.send({
-            from: emailFrom,
-            to: result.user.email,
-            subject: "Welcome to Ecocompute",
-            react: (
-              <Welcome
-                userName={result.user.full_name}
-                planName={serviceName}
-                siteUrl={siteUrl}
-              />
-            ),
-          });
-
-          if (error) {
-            console.error(
-              "RESEND FAILED:",
-              JSON.stringify(error)
-            );
-
-            throw new Error("Welcome email failed to send");
-          }
-
-          console.log("RESEND SENT:", data?.id);
+        // Handle one-time Setup & Installation payments
+        if (
+          session.mode === "payment" &&
+          session.metadata?.paymentPurpose === "setup_installation_test"
+        ) {
+          await processSetupPayment(session);
+          break;
         }
 
-        break;
+        // Never process an unrecognized one-time payment as a subscription
+        if (session.mode === "payment") {
+          console.log("Unrecognized one-time payment:", session.id);
+          break;
+        }
+
+      // Existing subscription handling remains unchanged
+      const result = await syncStripeSubscription(
+        session.subscription
+      );
+
+      if (result?.user?.email) {
+        const serviceName =
+          SERVICES[result.row.service_key]?.name ||
+          result.row.product_name ||
+          "Subscription";
+
+        const { data, error } = await resend.emails.send({
+          from: emailFrom,
+          to: result.user.email,
+          subject: "Welcome to Ecocompute",
+          react: (
+            <Welcome
+              userName={result.user.full_name}
+              planName={serviceName}
+              siteUrl={siteUrl}
+            />
+          ),
+        });
+
+        if (error) {
+          console.error(
+            "RESEND FAILED:",
+            JSON.stringify(error)
+          );
+
+          throw new Error("Welcome email failed to send");
+        }
+
+        console.log("RESEND SENT:", data?.id);
       }
+
+      break;
+    }
+
+
+    case "checkout.session.async_payment_succeeded": {
+      const session = event.data.object;
+
+      await processSetupPayment(session);
+
+      break;
+    }
+
+    case "checkout.session.async_payment_failed": {
+      const session = event.data.object;
+
+      if (
+        session.mode === "payment" &&
+        session.metadata?.paymentPurpose === "setup_installation_test"
+      ) {
+        const { error } = await db
+          .from("payments")
+          .update({ status: "failed" })
+          .eq("stripe_checkout_session_id", session.id)
+          .eq("status", "pending");
+
+        if (error) throw error;
+
+        console.log("SETUP PAYMENT FAILED:", session.id);
+      }
+
+      break;
+    }
+
 
       case "customer.subscription.created":
       case "customer.subscription.updated": {

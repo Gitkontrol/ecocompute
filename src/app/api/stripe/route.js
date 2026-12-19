@@ -24,6 +24,12 @@ const db = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY
 );
 
+//Separate client for verifying user access tokens
+const supabaseAuth = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+);
+
 function getSubscribedService(subscription) {
   return SERVICES[subscription.service_key];
 }
@@ -101,9 +107,145 @@ export async function POST(request) {
   try {
     const body = await request.json();
 
-    console.log("Incoming body:", body);
+    const { serviceKey, purchaseType } = body;
 
-    const { userId, serviceKey } = body;
+    // Verify the Supabase access token
+    const authHeader = request.headers.get("Authorization");
+
+    if (!authHeader?.startsWith("Bearer ")) {
+      return NextResponse.json(
+        { error: "Authentication required" },
+        { status: 401 }
+      );
+    }
+
+    const accessToken = authHeader.substring(7);
+
+    const {
+      data: { user: authenticatedUser },
+      error: authError,
+    } = await supabaseAuth.auth.getUser(accessToken);
+
+    if (authError || !authenticatedUser) {
+      return NextResponse.json(
+        { error: "Invalid or expired authentication session" },
+        { status: 401 }
+      );
+    }
+
+    const userId = authenticatedUser.id;
+
+
+    // Temporary one-time Setup & Installation payment
+    if (purchaseType === "setup_installation_test") {
+      if (!userId) {
+        return NextResponse.json(
+          { error: "User ID is required" },
+          { status: 400 }
+        );
+      }
+
+      const priceId =
+        process.env.STRIPE_PRICE_SETUP_INSTALLATION?.trim();
+
+      if (!priceId) {
+        return NextResponse.json(
+          { error: "Setup & Installation Price ID is not configured" },
+          { status: 400 }
+        );
+      }
+
+      const { data: user, error: userError } = await db
+        .from("users")
+        .select("*")
+        .eq("id", userId)
+        .maybeSingle();
+
+      if (userError) throw userError;
+
+      if (!user) {
+        return NextResponse.json(
+          { error: "User not found" },
+          { status: 404 }
+        );
+      }
+
+      let customerId = user.stripe_customer_id;
+
+      if (!customerId) {
+        const customer = await stripe.customers.create({
+          email: user.email,
+          metadata: {
+            userId: user.id,
+          },
+        });
+
+        customerId = customer.id;
+
+        const { error: updateError } = await db
+          .from("users")
+          .update({ stripe_customer_id: customerId })
+          .eq("id", user.id);
+
+        if (updateError) {
+          throw new Error(
+            `Failed to save Stripe customer ID: ${updateError.message}`
+          );
+        }
+      }
+
+      const origin = process.env.NEXT_PUBLIC_SITE_URL;        
+
+      const session = await stripe.checkout.sessions.create({
+        mode: "payment",
+        customer: customerId,
+
+        billing_address_collection: "required",
+
+        customer_update: {
+          address: "auto",
+        },
+
+        automatic_tax: {
+          enabled: true,
+        },
+
+        consent_collection: {
+          terms_of_service: "required",
+        },
+
+        line_items: [
+          {
+            price: priceId,
+            quantity: 1,
+          },
+        ],
+
+        metadata: {
+          userId: user.id,
+          priceId,
+          paymentPurpose: "setup_installation_test",
+        },
+
+        payment_intent_data: {
+          metadata: {
+            userId: user.id,
+            paymentPurpose: "setup_installation_test",
+          },
+        },
+
+        success_url:
+          `${origin}/payment_success?type=setup_payment&session_id={CHECKOUT_SESSION_ID}`,
+
+        cancel_url:
+          `${origin}/cancel?type=setup_payment_cancelled`,
+
+        client_reference_id: user.id,
+      });
+
+      return NextResponse.json({ url: session.url });
+    }
+
     
     const service = SERVICES[serviceKey]
       ? { ...SERVICES[serviceKey], key: serviceKey }
@@ -135,13 +277,7 @@ export async function POST(request) {
     });
 
     // rest of your logic...
-    if (!service) {
-      return NextResponse.json(
-        { error: "Unknown service" },
-        { status: 400 }
-      );
-    }
-
+        
     const { data: user } = await db
     .from("users")
     .select("*")
@@ -202,9 +338,7 @@ export async function POST(request) {
 
    
 // Create a checkout session
-const origin =
-  request.headers.get("origin") ||
-  process.env.NEXT_PUBLIC_SITE_URL;
+const origin = process.env.NEXT_PUBLIC_SITE_URL; 
 
 const session = await stripe.checkout.sessions.create({
   mode: "subscription",

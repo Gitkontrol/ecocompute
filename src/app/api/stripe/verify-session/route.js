@@ -77,8 +77,121 @@ export async function GET(request) {
     }
 
     const checkoutSession = await stripe.checkout.sessions.retrieve(sessionId, {
-      expand: ["subscription"],
+      expand: ["subscription", "payment_intent"],
     });
+
+    // Verify one-time Setup & Installation payments
+if (checkoutSession.mode === "payment") {
+  if (
+    checkoutSession.metadata?.paymentPurpose !==
+    "setup_installation_test"
+  ) {
+    return NextResponse.json({
+      status: STATUS.FAILED,
+      message: "Unrecognized one-time payment",
+    });
+  }
+
+  if (checkoutSession.status !== "complete") {
+    return NextResponse.json({
+      status:
+        checkoutSession.status === "expired"
+          ? STATUS.CANCELLED
+          : STATUS.CHECKING,
+      message: "Payment checkout is not complete",
+    });
+  }
+
+  if (checkoutSession.payment_status !== "paid") {
+    return NextResponse.json({
+      status: STATUS.CHECKING,
+      message: "Payment is still processing",
+    });
+  }
+
+  const userId =
+    checkoutSession.metadata.userId ||
+    checkoutSession.client_reference_id;
+
+  const stripeCustomerId = getStripeId(
+    checkoutSession.customer
+  );
+
+  const paymentIntentId = getStripeId(
+    checkoutSession.payment_intent
+  );
+
+  if (
+    !userId ||
+    !stripeCustomerId ||
+    checkoutSession.amount_total == null ||
+    !checkoutSession.currency
+  ) {
+    return NextResponse.json({
+      status: STATUS.MISSING,
+      message: "Payment session is missing required data",
+    });
+  }
+
+  if (
+    checkoutSession.client_reference_id &&
+    checkoutSession.metadata.userId &&
+    checkoutSession.client_reference_id !==
+      checkoutSession.metadata.userId
+  ) {
+    return NextResponse.json({
+      status: STATUS.FAILED,
+      message: "Payment customer information does not match",
+    });
+  }
+
+  // Confirm that the Ecocompute user exists
+  const { data: user, error: userError } = await supabaseAdmin
+    .from("users")
+    .select("id")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (userError) throw userError;
+
+  if (!user) {
+    return NextResponse.json({
+      status: STATUS.MISSING,
+      message: "Ecocompute user not found",
+    });
+  }
+
+  // Record the verified payment
+  const { error: paymentError } = await supabaseAdmin
+    .from("payments")
+    .upsert(
+      {
+        user_id: userId,
+        stripe_customer_id: stripeCustomerId,
+        stripe_checkout_session_id: checkoutSession.id,
+        stripe_payment_intent_id: paymentIntentId,
+        amount: checkoutSession.amount_total,
+        currency: checkoutSession.currency,
+        status: "paid",
+        payment_purpose: "setup_installation_test",
+      },
+      {
+        onConflict: "stripe_checkout_session_id",
+      }
+    );
+
+  if (paymentError) throw paymentError;
+
+  return NextResponse.json({
+    status: STATUS.SUCCESS,
+    userId,
+    customerId: stripeCustomerId,
+    paymentIntentId,
+    paymentPurpose: "setup_installation_test",
+    amount: checkoutSession.amount_total,
+    currency: checkoutSession.currency,
+  });
+}
 
     if (
       checkoutSession.mode !== "subscription" ||

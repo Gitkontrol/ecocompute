@@ -1,10 +1,11 @@
+
 import Image from "next/image";
 import Link from "next/link";
 import Lottie from "lottie-react";
 import { STATUS } from "./CheckoutStatus";
 
 import checkingSubStatus from "../../../public/animations/B13caK2kl2.json";
-import subCheckSuccess from "../../../public/animations/check.json"
+import subCheckSuccess from "../../../public/animations/check.json";
 
 const content = {
   [STATUS.CHECKING]: {
@@ -44,42 +45,72 @@ const content = {
   },
 };
 
-export default function CheckoutResult({ status }) {
+const setupPaymentContent = {
+  [STATUS.CHECKING]: {
+    title: "Confirming Payment...",
+    message: "Please wait while we verify your Setup & Installation payment.",
+  },
+  [STATUS.SUCCESS]: {
+    title: "Payment Successful!",
+    message: "Your one-time Setup & Installation payment has been received. Thank you for choosing Ecocompute.",
+  },
+  [STATUS.FAILED]: {
+    title: "Payment Not Verified",
+    message: "We could not verify your Setup & Installation payment. If you were charged, please contact support.",
+  },
+  [STATUS.MISSING]: {
+    title: "Checkout Not Completed",
+    message: "We could not find a completed payment session for this visit.",
+  },
+  [STATUS.CANCELLED]: {
+    title: "Checkout Cancelled",
+    message: "Your Setup & Installation payment was not completed. You can try again whenever you are ready.",
+  },
+};
+
+export default function CheckoutResult({ status, type = "checkout" }) {
   const result = content[status] || content[STATUS.FAILED];
+
+  const setupContent = setupPaymentContent[status];
+
+  const displayResult =
+    type === "setup_payment" && setupContent
+      ? { ...result, ...setupContent }
+      : result;
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 p-6">
       <div className="bg-white shadow-lg rounded-2xl max-w-md w-full p-8 text-center">
-        {result.animation ? (
+        {displayResult.animation ? (
           <Lottie
-            animationData={result.animation}
-            loop={status==STATUS.CHECKING}
+            animationData={displayResult.animation}
+            loop={status === STATUS.CHECKING}
             className="w-48 h-48 mx-auto"
-          />  
-        ):(        
-        <Image
-          src={result.image}
-          alt="Cancel image"
-          width={150}
-          height={150}
-          className="mx-auto mb-4"
-        />
-      )} 
+          />
+        ) : (
+          <Image
+            src={displayResult.image}
+            alt="Checkout status"
+            width={150}
+            height={150}
+            className="mx-auto mb-4"
+          />
+        )}
 
         <h1 className="text-2xl font-bold text-gray-800">
-          {result.title}
+          {displayResult.title}
         </h1>
 
         <p className="text-gray-400 mt-3 font-roboto font-thin text-sm">
-          {result.message}
+          {displayResult.message}
         </p>
 
-        {result.primaryHref && (
+        {displayResult.primaryHref && (
           <Link
-            href={result.primaryHref}
+            href={displayResult.primaryHref}
             className="inline-block mt-6 bg-indigo-600 text-white font-semibold px-5 py-3 rounded-lg hover:bg-indigo-700 transition"
           >
-            {result.primaryText}
+            {displayResult.primaryText}
           </Link>
         )}
       </div>

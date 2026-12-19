@@ -14,7 +14,6 @@ const Lottie = dynamic(() => import('lottie-react'), { ssr: false });
 import emailAnimation from '../../../public/animations/email sent.json';
 import crmAnimation from '../../../public/animations/Omnichannel CRM.json';
 import dashBoardAnimation from '../../../public/animations/Dashboard - BI.json';
-import AuthModal from '@/components/auth/AuthModal';
 
 function SubscribeButtonLabel({ isLoading }) {
   if (!isLoading) return "Subscribe";
@@ -32,39 +31,34 @@ function SubscribeButtonLabel({ isLoading }) {
 }
 
 export default function BasicTools() {
-const [user, setUser] = useState(null);
 const [loadingServiceKey, setLoadingServiceKey] = useState(null);
 const [purchaseReason, setPurchaseReason] = useState(null);
 
 console.log("purchaseReason state: ", purchaseReason)
 
 
-useEffect(() =>{
-  const getUser = async ()=>{
-    const { data } = await supabase.auth.getUser();
-    setUser(data.user);
-  };
-
-  getUser();
-
-  const{ data: { subscription }} = supabase.auth.onAuthStateChange((_event, session) => {
-    setUser(session?.user || null);
-  });
-
-  return () => subscription.unsubscribe();
-}, [])
-
-
-const startCheckout = async (serviceKey, userId) => {
+const startCheckout = async (serviceKey) => {
   if (loadingServiceKey !== null) return;
 
   setLoadingServiceKey(serviceKey);
 
   try {
-    const res = await fetch('/api/stripe', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ serviceKey, userId }),
+    const { data: { session }, error: sessionError } =
+      await supabase.auth.getSession();
+
+    if (sessionError || !session?.access_token) {
+      throw new Error("Your session has expired. Please sign in again.");
+    }
+
+    const res = await fetch("/api/stripe", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({
+        serviceKey,
+      }),
     });
 
     const data = await res.json();
@@ -93,7 +87,7 @@ const startCheckout = async (serviceKey, userId) => {
     console.error('Subscription error:', error);
     alert(error.message || "Unable to start checkout.");
 
-  } finally {
+  } finally {   
     setLoadingServiceKey(null);
   }
 };
@@ -264,7 +258,7 @@ useEffect(() => {
                             requireAuth(async () => {
                               console.log("AUTH PASSED");
 
-                              await startCheckout(tool.serviceKey, user.id);
+                              await startCheckout(tool.serviceKey);
                             }, { requireVerified: true });
                           }}
                           disabled={loadingServiceKey !== null}

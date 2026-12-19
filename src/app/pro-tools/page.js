@@ -31,67 +31,64 @@ function SubscribeButtonLabel({ isLoading }) {
 
 
 export default function ProTools() {
-const [user, setUser] = useState(null);
 const [loadingServiceKey, setLoadingServiceKey] = useState(null);
 const [purchaseReason, setPurchaseReason] = useState(null)
 
-useEffect(() =>{
-  const getUser = async ()=>{
-    const { data } = await supabase.auth.getUser();
-    setUser(data.user);
-  };
-
-  getUser();
-
-  const{ data: { subscription }} = supabase.auth.onAuthStateChange((_event, session) => {
-    setUser(session?.user || null);
-  });
-
-  return () => subscription.unsubscribe();
-}, [])
-
-const startCheckout = async ( serviceKey, userId ) => {
+const startCheckout = async (serviceKey) => {
   if (isLoading) return;
 
   setIsLoading(true);
 
-   try {
+  try {
+    const {
+      data: { session },
+      error: sessionError,
+    } = await supabase.auth.getSession();
+
+    if (sessionError || !session?.access_token) {
+      throw new Error("Your session has expired. Please sign in again.");
+    }
+
     const res = await fetch('/api/stripe', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ serviceKey, userId }),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({ serviceKey }),
     });
 
     const data = await res.json();
 
-    //subscription rule rejection
-    if (res.status === 409) {      
+    // Subscription rule rejection
+    if (res.status === 409) {
       console.log(data.reason, data.error);
       setPurchaseReason(data.reason);
       return;
-    };
+    }
 
     console.log("Stripe response:", data);
     console.log("Status:", res.status);
 
-    //Actual server error
-    if(!res.ok){
+    // Actual server error
+    if (!res.ok) {
       throw new Error(data.error || "Failed to start checkout");
     }
 
-    //Successful stripe checkout creation
+    // Successful Stripe checkout creation
     if (!data.url) {
-      throw new Error("No checkout URL returned")
+      throw new Error("No checkout URL returned");
     }
 
-    window.location.href = data.url; // Redirect to Stripe Checkout
+    window.location.href = data.url;
 
-    } catch (error) {
-      console.error('Subscription error:', error);    
-    } finally {
-      setLoadingServiceKey(null);
-    }  
- };
+  } catch (error) {
+    console.error('Subscription error:', error);
+  } finally {
+    setLoadingServiceKey(null);
+  }
+};
+
 
 
   const [expandedSection, setExpandedSection] = useState(null);
@@ -241,7 +238,7 @@ const startCheckout = async ( serviceKey, userId ) => {
                       <div className="flex space-x-4">
                         <button
                           // onClick={paymentsEnabled ? handleCheckout:null}
-                          onClick={() => requireAuth(() => startCheckout(tool.serviceKey, user.id), {requireVerified: true} )}
+                          onClick={() => requireAuth(() => startCheckout(tool.serviceKey), {requireVerified: true} )}
                           disabled={!paymentsEnabled || loadingServiceKey !==null}
                           className="min-w-[8.5rem] bg-blue-600 hover:bg-blue-500 disabled:bg-blue-400 text-white px-6 py-2 rounded-lg font-semibold transition-colors">
                           <SubscribeButtonLabel isLoading={loadingServiceKey === tool.serviceKey} />

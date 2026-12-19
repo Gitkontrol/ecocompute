@@ -1,6 +1,7 @@
 import { CheckCircle, Cloud, Shield, Database } from 'lucide-react';
 import Link from 'next/link';
 import Navbar from '../../components/Navbar';
+import Setup from './SetupInstallation';
 
 
 export default function Pricing() {
@@ -73,6 +74,7 @@ export default function Pricing() {
             </button>
             </Link>
           </div>
+          <Setup />
         </div>
       </div>
     </div>

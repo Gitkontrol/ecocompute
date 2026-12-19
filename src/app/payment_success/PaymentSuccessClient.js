@@ -8,6 +8,7 @@ import CheckoutResult from "./CheckoutResult";
 export default function PaymentSuccessClient() {
   const searchParams = useSearchParams();
   const sessionId = searchParams.get("session_id");
+  const type = searchParams.get("type") || "checkout";
 
   const [status, setStatus] = useState(STATUS.CHECKING);
 
@@ -41,5 +42,5 @@ export default function PaymentSuccessClient() {
     verifySession();
   }, [sessionId]);
 
-  return <CheckoutResult status={status} />;
+  return <CheckoutResult status={status} type={type} />;
 }
